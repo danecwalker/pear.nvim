@@ -1,3 +1,5 @@
+local detect = require("pear.providers.detect")
+
 local M = {
   name = "agy",
   label = "Antigravity CLI (Gemini)",
@@ -43,25 +45,31 @@ local function split_effort(str)
   return str, nil
 end
 
+local function bin(cfg)
+  return detect.find_bin((cfg and cfg.cmd) or "agy")
+end
+
 local function read_settings_raw_model()
-  local path = vim.fn.expand("~/.gemini/antigravity-cli/settings.json")
-  if vim.fn.filereadable(path) ~= 1 then
-    return nil
-  end
-  local ok, content = pcall(vim.fn.readfile, path)
-  if not ok or not content then
-    return nil
-  end
-  local dok, decoded = pcall(vim.json.decode, table.concat(content, "\n"))
-  if dok and type(decoded) == "table" and type(decoded.model) == "string" and decoded.model ~= "" then
+  local decoded = detect.read_json_cached("~/.gemini/antigravity-cli/settings.json")
+  if decoded and type(decoded.model) == "string" and decoded.model ~= "" then
     return decoded.model
   end
   return nil
 end
 
 function M.is_available(cfg)
-  local cmd = (cfg and cfg.cmd) or "agy"
-  return vim.fn.executable(cmd) == 1
+  return bin(cfg) ~= nil
+end
+
+function M.status(cfg)
+  local path = bin(cfg)
+  local auth = detect.check_auth_files({ "~/.gemini/antigravity-cli/settings.json" })
+  return {
+    available = path ~= nil,
+    path = path,
+    configured = auth,
+    note = auth and "configured" or nil,
+  }
 end
 
 function M.default_model()
@@ -118,7 +126,7 @@ function M.list_models(cfg, on_done)
     return
   end
 
-  local cmd = (cfg and cfg.cmd) or "agy"
+  local cmd = bin(cfg) or ((cfg and cfg.cmd) or "agy")
   vim.system({ cmd, "models" }, { text = true, timeout = 15000 }, function(res)
     vim.schedule(function()
       if res.code ~= 0 then
@@ -129,7 +137,7 @@ function M.list_models(cfg, on_done)
       local order = {}
       local clean = (res.stdout or ""):gsub("\r[^\n]*\r", "\n"):gsub("\27%[[0-9;]*[A-Za-z]", "")
       for _, line in ipairs(vim.split(clean, "\n", { plain = true })) do
-        local id, label = line:match("^%s*([%w%._%-]+)%s%s+(.+)%s*$")
+        local id, label = line:match("^%s*([%w%._%-]+)%s+(.+)%s*$")
         if id and label and not id:match("^Fetching") then
           local base_id, eff = split_effort(id)
           local base_lbl = split_effort(vim.trim(label)) or vim.trim(label)
@@ -217,7 +225,7 @@ local function resolve_cli_model(cfg)
 end
 
 function M.complete(prompt_text, cfg, on_done)
-  local cmd = (cfg and cfg.cmd) or "agy"
+  local cmd = bin(cfg) or ((cfg and cfg.cmd) or "agy")
   local args = {
     cmd,
     "--output-format",

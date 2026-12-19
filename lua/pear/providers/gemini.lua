@@ -1,15 +1,34 @@
+local detect = require("pear.providers.detect")
+
 local M = {
   name = "gemini",
   label = "Gemini CLI",
 }
 
+local function bin(cfg)
+  return detect.find_bin((cfg and cfg.cmd) or "gemini")
+end
+
 function M.is_available(cfg)
-  local cmd = (cfg and cfg.cmd) or "gemini"
-  return vim.fn.executable(cmd) == 1
+  return bin(cfg) ~= nil
+end
+
+function M.status(cfg)
+  local path = bin(cfg)
+  if not path then
+    return { available = false, path = nil, configured = false, note = "not found" }
+  end
+  local auth = detect.check_auth_files({ "~/.gemini/settings.json", "~/.gemini/oauth_creds.json" })
+  return {
+    available = true,
+    path = path,
+    configured = auth,
+    note = auth and "configured" or nil,
+  }
 end
 
 function M.complete(prompt_text, cfg, on_done)
-  local cmd = (cfg and cfg.cmd) or "gemini"
+  local cmd = bin(cfg) or ((cfg and cfg.cmd) or "gemini")
   local args = { cmd }
   if cfg and cfg.model and cfg.model ~= "" then
     table.insert(args, "-m")

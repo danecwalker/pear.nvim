@@ -1,12 +1,22 @@
 local config = require("pear.config")
 local providers = require("pear.providers")
-local watcher = require("pear.watcher")
-local whisper = require("pear.ui.whisper")
+local picker = require("pear.ui.picker")
 local sidecar = require("pear.ui.sidecar")
+local state = require("pear.state")
 
 local M = {}
 
 local did_setup = false
+
+local function get_visual_range()
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    local a = vim.fn.line("v")
+    local b = vim.fn.line(".")
+    return { math.min(a, b), math.max(a, b) }
+  end
+  return nil
+end
 
 local function register_keymaps()
   local km = config.options.keymaps
@@ -14,40 +24,37 @@ local function register_keymaps()
     return
   end
 
-  local map = function(lhs, fn, desc)
+  local map = function(modes, lhs, fn, desc)
     if lhs and lhs ~= "" then
-      vim.keymap.set("n", lhs, fn, { silent = true, desc = "pear: " .. desc })
+      vim.keymap.set(modes, lhs, fn, { silent = true, desc = "pear: " .. desc })
     end
   end
 
-  map(km.peek, function()
-    M.peek()
-  end, "Peek ambient whisper")
-  map(km.apply, function()
+  map({ "n", "x" }, km.sidecar, function()
+    M.toggle_sidecar(get_visual_range())
+  end, "Toggle floating chat")
+  map({ "n", "x" }, km.ask, function()
+    M.ask(nil, get_visual_range())
+  end, "Ask pear in floating chat")
+  map({ "n", "x" }, km.review, function()
+    M.review(get_visual_range())
+  end, "Review current buffer / selection")
+  map("n", km.apply, function()
     M.apply()
-  end, "Apply suggested patch")
-  map(km.dismiss, function()
-    M.dismiss()
-  end, "Dismiss ambient whisper")
-  map(km.sidecar, function()
-    M.toggle_sidecar()
-  end, "Toggle Sidecar split")
-  map(km.review, function()
-    M.review()
-  end, "Review current buffer now")
-  map(km.ask, function()
-    M.ask()
-  end, "Ask pear in Sidecar")
-  map(km.toggle_mode, function()
-    M.toggle_mode()
-  end, "Toggle watching/quiet mode")
+  end, "Apply latest suggested patch")
 end
 
 ---@param opts? table
 function M.setup(opts)
   config.setup(opts)
-  whisper.setup_highlights()
-  watcher.attach()
+  if config.options.persist ~= false then
+    state.apply(config.options, config.options.state_path)
+    -- If the persisted provider is no longer available, gracefully fall back to auto.
+    if config.options.provider ~= "auto" and not providers.resolve() then
+      config.options.provider = "auto"
+    end
+  end
+  sidecar.setup_highlights()
   register_keymaps()
   did_setup = true
 end
@@ -58,57 +65,52 @@ function M.ensure_setup()
   end
 end
 
-function M.peek()
-  M.ensure_setup()
-  whisper.peek(vim.api.nvim_get_current_buf(), function(bufnr, sug)
-    sidecar.escalate(bufnr, sug)
-  end)
-end
-
 function M.apply()
   M.ensure_setup()
-  whisper.apply(vim.api.nvim_get_current_buf())
+  sidecar.apply_latest()
 end
 
-function M.dismiss()
+---@param range? integer[]
+function M.review(range)
   M.ensure_setup()
-  whisper.clear(vim.api.nvim_get_current_buf())
+  sidecar.ask(
+    "Review the attached code for bugs, edge cases, or cleaner improvements.",
+    vim.api.nvim_get_current_buf(),
+    range
+  )
 end
 
-function M.review()
+---@param range? integer[]
+function M.toggle_sidecar(range)
   M.ensure_setup()
-  watcher.review(vim.api.nvim_get_current_buf(), true)
-end
-
-function M.toggle_sidecar()
-  M.ensure_setup()
-  sidecar.toggle()
+  sidecar.toggle(range)
 end
 
 ---@param question? string
-function M.ask(question)
+---@param range? integer[]
+function M.ask(question, range)
   M.ensure_setup()
   if question and vim.trim(question) ~= "" then
-    sidecar.ask(question, vim.api.nvim_get_current_buf())
+    sidecar.ask(question, vim.api.nvim_get_current_buf(), range)
   else
-    sidecar.prompt_user(vim.api.nvim_get_current_buf())
+    sidecar.prompt_user(vim.api.nvim_get_current_buf(), range)
   end
 end
 
----@param mode "watching"|"quiet"
-function M.set_mode(mode)
+function M.refresh_providers()
   M.ensure_setup()
-  config.options.mode = mode
-  if mode == "quiet" then
-    watcher.cancel()
+  providers.refresh()
+  local found = {}
+  for _, st in ipairs(providers.detect_all()) do
+    if st.available then
+      table.insert(found, st.name)
+    end
   end
-  vim.notify("pear: mode set to " .. mode, vim.log.levels.INFO)
-end
-
-function M.toggle_mode()
-  M.ensure_setup()
-  local next_mode = (config.options.mode == "watching") and "quiet" or "watching"
-  M.set_mode(next_mode)
+  vim.notify(
+    #found > 0 and ("pear: detected agents — " .. table.concat(found, ", ")) or "pear: no agents detected",
+    vim.log.levels.INFO
+  )
+  sidecar.render()
 end
 
 ---@param name? string
@@ -121,6 +123,9 @@ function M.set_provider(name)
   config.options.provider = name
   local adapter, err = providers.resolve()
   if adapter then
+    if config.options.persist ~= false then
+      state.save_provider(name, config.options.state_path)
+    end
     local info = providers.active_info()
     vim.notify("pear: switched to " .. (info and info.short or adapter.name) .. " (" .. adapter.name .. ")", vim.log.levels.INFO)
     sidecar.render()
@@ -147,6 +152,9 @@ function M.set_model(model)
     config.options.providers[adapter.name] = pcfg
   end
   pcfg.model = (model ~= "default") and model or nil
+  if config.options.persist ~= false then
+    state.save_provider_field(adapter.name, "model", pcfg.model, config.options.state_path)
+  end
   local info = providers.active_info()
   vim.notify(string.format("pear (%s): model set to %s", adapter.name, info and info.model or "default"), vim.log.levels.INFO)
   sidecar.render()
@@ -170,6 +178,9 @@ function M.set_effort(effort)
     config.options.providers[adapter.name] = pcfg
   end
   pcfg.effort = (effort ~= "default") and effort or nil
+  if config.options.persist ~= false then
+    state.save_provider_field(adapter.name, "effort", pcfg.effort, config.options.state_path)
+  end
   local info = providers.active_info()
   vim.notify(string.format("pear (%s): effort set to %s", adapter.name, (info and info.effort) or "default"), vim.log.levels.INFO)
   sidecar.render()
@@ -177,73 +188,112 @@ end
 
 function M.pick_provider()
   M.ensure_setup()
+  local active = providers.active_info()
   local items = {}
-  for _, name in ipairs(providers.list_names()) do
-    local adapter = providers.get(name)
-    local pcfg = config.options.providers[name] or {}
-    if adapter and adapter.is_available(pcfg) then
-      local m = (pcfg.model and pcfg.model ~= "") and pcfg.model or (adapter.default_model and adapter.default_model(pcfg)) or name
-      table.insert(items, { id = name, label = string.format("%s — %s (%s)", name, adapter.label, m) })
+  for _, st in ipairs(providers.detect_all()) do
+    if st.available then
+      local adapter = providers.get(st.name)
+      local pcfg = config.options.providers[st.name] or {}
+      local m = (pcfg.model and pcfg.model ~= "") and pcfg.model
+        or (adapter and adapter.default_model and adapter.default_model(pcfg))
+        or st.name
+      local meta = m
+      if not st.configured and st.note then
+        meta = m .. " · " .. st.note
+      end
+      table.insert(items, {
+        id = st.name,
+        display = st.name,
+        meta = meta,
+      })
     end
   end
   if #items == 0 then
-    vim.notify("pear: no local AI CLIs available", vim.log.levels.WARN)
+    vim.notify("pear: no local AI agents available (run :checkhealth pear or :PearRefresh)", vim.log.levels.WARN)
     return
   end
-  vim.ui.select(items, {
-    prompt = "🍐 Select pear agent:",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice then
+  picker.open({
+    title = "agent",
+    items = items,
+    current_id = active and active.provider or nil,
+    on_select = function(choice)
       M.set_provider(choice.id)
-    end
-  end)
+    end,
+  })
 end
 
 function M.pick_model()
   M.ensure_setup()
+  local active = providers.active_info()
   vim.notify("pear: loading models…", vim.log.levels.INFO)
-  providers.list_models(function(err, items, pname)
+  providers.list_models(function(err, raw_items, pname)
     if err then
       vim.notify("pear: " .. err, vim.log.levels.WARN)
       return
     end
-    if not items or #items == 0 then
+    if not raw_items or #raw_items == 0 then
       vim.notify("pear: no models reported for " .. tostring(pname), vim.log.levels.INFO)
       return
     end
-    vim.ui.select(items, {
-      prompt = string.format("🍐 Select model (%s):", pname or "ai"),
-      format_item = function(item)
-        return item.label or item.id
-      end,
-    }, function(choice)
-      if choice then
-        M.set_model(choice.id)
+    local items = {}
+    for _, it in ipairs(raw_items) do
+      local disp = it.display or it.id
+      local meta = nil
+      if type(it.efforts) == "table" and #it.efforts > 0 then
+        meta = table.concat(it.efforts, "/")
+      elseif it.label and it.label ~= it.id then
+        local tail = it.label:match("%s—%s(.+)$") or it.label:match("%((.+)%)$")
+        if tail and tail ~= disp then
+          meta = tail
+        end
       end
-    end)
+      table.insert(items, {
+        id = it.id,
+        display = disp,
+        meta = meta,
+      })
+    end
+    picker.open({
+      title = "model",
+      subtitle = pname,
+      items = items,
+      current_id = active and active.model or nil,
+      on_select = function(choice)
+        M.set_model(choice.id)
+      end,
+    })
   end)
 end
 
 function M.pick_effort()
   M.ensure_setup()
-  local items, pname = providers.list_efforts()
-  if not items or #items == 0 then
+  local active = providers.active_info()
+  local raw_items, pname = providers.list_efforts()
+  if not raw_items or #raw_items == 0 then
     vim.notify("pear: " .. tostring(pname or "provider") .. " does not expose effort levels", vim.log.levels.INFO)
     return
   end
-  vim.ui.select(items, {
-    prompt = string.format("🍐 Select reasoning effort (%s):", pname or "ai"),
-    format_item = function(item)
-      return item.label or item.id
-    end,
-  }, function(choice)
-    if choice then
-      M.set_effort(choice.id)
+  local items = {}
+  for _, it in ipairs(raw_items) do
+    local meta = nil
+    if it.label and it.label ~= it.id then
+      meta = it.label:match("%s—%s(.+)$")
     end
-  end)
+    table.insert(items, {
+      id = it.id,
+      display = it.id,
+      meta = meta,
+    })
+  end
+  picker.open({
+    title = "effort",
+    subtitle = pname,
+    items = items,
+    current_id = active and (active.effort or active.raw_effort) or nil,
+    on_select = function(choice)
+      M.set_effort(choice.id)
+    end,
+  })
 end
 
 ---Structured status parts for lualine / custom statuslines.
@@ -253,18 +303,10 @@ function M.status_parts()
   if not info then
     return { model = "offline", effort = nil, state = nil }
   end
-  local st = nil
-  if config.options.mode == "quiet" then
-    st = "quiet"
-  elseif watcher.is_thinking() then
-    st = "thinking…"
-  elseif whisper.get(vim.api.nvim_get_current_buf()) then
-    st = "1 hint"
-  end
   return {
     model = info.model,
     effort = info.effort,
-    state = st,
+    state = sidecar.is_busy() and "thinking…" or nil,
   }
 end
 

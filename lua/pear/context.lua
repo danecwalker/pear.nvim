@@ -1,23 +1,36 @@
 local M = {}
 
-local function get_git_diff(filepath)
-  if not filepath or filepath == "" then
+local function format_diff(stdout)
+  if not stdout or stdout == "" then
     return nil
   end
-  local dir = vim.fn.fnamemodify(filepath, ":h")
-  local res = vim.system(
-    { "git", "-C", dir, "diff", "--unified=2", "--", filepath },
-    { text = true }
-  ):wait(1500)
-  if res and res.code == 0 and res.stdout and res.stdout ~= "" then
-    local lines = vim.split(res.stdout, "\n", { plain = true })
-    if #lines > 80 then
-      lines = vim.list_slice(lines, 1, 80)
-      table.insert(lines, "... (diff truncated)")
-    end
-    return table.concat(lines, "\n")
+  local lines = vim.split(stdout, "\n", { plain = true })
+  if #lines > 80 then
+    lines = vim.list_slice(lines, 1, 80)
+    table.insert(lines, "... (diff truncated)")
   end
-  return nil
+  return table.concat(lines, "\n")
+end
+
+local function get_git_diff_async(filepath, cb)
+  if not filepath or filepath == "" then
+    cb(nil)
+    return
+  end
+  local dir = vim.fn.fnamemodify(filepath, ":h")
+  vim.system(
+    { "git", "-C", dir, "diff", "--unified=2", "--", filepath },
+    { text = true, timeout = 2000 },
+    function(res)
+      vim.schedule(function()
+        if res and res.code == 0 then
+          cb(format_diff(res.stdout))
+        else
+          cb(nil)
+        end
+      end)
+    end
+  )
 end
 
 local function get_diagnostics(bufnr, start_line, end_line)
@@ -41,11 +54,22 @@ local function get_diagnostics(bufnr, start_line, end_line)
   return out
 end
 
----Collect focused context around the cursor in `bufnr`.
+---Check whether `line` (1-based) in `bufnr` has an ERROR diagnostic.
 ---@param bufnr integer
----@param opts? { max_context_lines?: integer, include_diagnostics?: boolean, include_git_diff?: boolean }
----@return table|nil
-function M.collect(bufnr, opts)
+---@param line integer
+---@return boolean
+function M.has_error_at_line(bufnr, line)
+  if not vim.api.nvim_buf_is_valid(bufnr) then
+    return false
+  end
+  local diags = vim.diagnostic.get(bufnr, {
+    lnum = math.max(0, line - 1),
+    severity = vim.diagnostic.severity.ERROR,
+  })
+  return diags ~= nil and #diags > 0
+end
+
+local function build_base(bufnr, opts)
   if not vim.api.nvim_buf_is_valid(bufnr) then
     return nil
   end
@@ -62,10 +86,17 @@ function M.collect(bufnr, opts)
     cursor_line = vim.api.nvim_win_get_cursor(win)[1]
   end
 
-  local half = math.floor(max_lines / 2)
-  local start_line = math.max(1, cursor_line - half)
-  local end_line = math.min(total, start_line + max_lines - 1)
-  start_line = math.max(1, end_line - max_lines + 1)
+  local start_line, end_line
+  local selection = opts.range
+  if selection and selection[1] and selection[2] then
+    start_line = math.max(1, math.min(selection[1], selection[2]))
+    end_line = math.min(total, math.max(selection[1], selection[2]))
+  else
+    local half = math.floor(max_lines / 2)
+    start_line = math.max(1, cursor_line - half)
+    end_line = math.min(total, start_line + max_lines - 1)
+    start_line = math.max(1, end_line - max_lines + 1)
+  end
 
   local raw_lines = vim.api.nvim_buf_get_lines(bufnr, start_line - 1, end_line, false)
   local numbered = {}
@@ -88,10 +119,45 @@ function M.collect(bufnr, opts)
     start_line = start_line,
     end_line = end_line,
     total_lines = total,
+    is_selection = selection ~= nil,
+    raw_lines = raw_lines,
     code = table.concat(numbered, "\n"),
     diagnostics = opts.include_diagnostics and get_diagnostics(bufnr, start_line, end_line) or {},
-    git_diff = opts.include_git_diff and get_git_diff(filepath) or nil,
+    git_diff = nil,
   }
+end
+
+---Collect focused context synchronously (never blocks on git diff).
+---@param bufnr integer
+---@param opts? { max_context_lines?: integer, include_diagnostics?: boolean, range?: integer[] }
+---@return table|nil
+function M.collect(bufnr, opts)
+  return build_base(bufnr, opts)
+end
+
+---Collect focused context asynchronously, including non-blocking `git diff`.
+---@param bufnr integer
+---@param opts? { max_context_lines?: integer, include_diagnostics?: boolean, include_git_diff?: boolean, range?: integer[] }
+---@param cb fun(ctx: table|nil)
+function M.collect_async(bufnr, opts, cb)
+  opts = opts or {}
+  local ctx = build_base(bufnr, opts)
+  if not ctx then
+    vim.schedule(function()
+      cb(nil)
+    end)
+    return
+  end
+  if not opts.include_git_diff or ctx.filepath == "" then
+    vim.schedule(function()
+      cb(ctx)
+    end)
+    return
+  end
+  get_git_diff_async(ctx.filepath, function(diff)
+    ctx.git_diff = diff
+    cb(ctx)
+  end)
 end
 
 return M

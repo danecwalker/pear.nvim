@@ -12,18 +12,24 @@ function M.check()
     vim.health.error("pear.nvim requires Neovim >= 0.10 (for vim.system)")
   end
 
-  vim.health.info("Mode: " .. tostring(config.options.mode) .. " | Configured provider: " .. tostring(config.options.provider))
+  vim.health.info("Configured provider: " .. tostring(config.options.provider))
 
   local found_any = false
-  for _, name in ipairs(providers.list_names()) do
-    local adapter = providers.get(name)
-    local pcfg = config.options.providers[name] or {}
-    if adapter and adapter.is_available(pcfg) then
+  for _, st in ipairs(providers.detect_all()) do
+    if st.available then
       found_any = true
-      local loc = pcfg.cmd and vim.fn.exepath(pcfg.cmd) or pcfg.endpoint or "available"
-      vim.health.ok(string.format("%s (%s) — %s", name, adapter.label, loc))
+      local detail = st.path or "available"
+      if st.note then
+        detail = detail .. " (" .. st.note .. ")"
+      end
+      if st.configured then
+        vim.health.ok(string.format("%s (%s) — %s", st.name, st.label, detail))
+      else
+        vim.health.warn(string.format("%s (%s) — %s", st.name, st.label, detail))
+      end
     else
-      vim.health.warn(string.format("%s (%s) — not found on PATH", name, adapter and adapter.label or name))
+      local reason = st.note or "not found"
+      vim.health.info(string.format("%s (%s) — %s", st.name, st.label, reason))
     end
   end
 
@@ -37,7 +43,7 @@ function M.check()
       info.effort or "default"
     ))
   elseif not found_any then
-    vim.health.error(err or "No local AI CLI found. Install claude, codex, gemini, or ollama.")
+    vim.health.error(err or "No local AI agent found. Install claude, codex, agy, opencode, grok, copilot, gemini, or start ollama.")
   else
     vim.health.error(err or "Configured provider is unavailable")
   end

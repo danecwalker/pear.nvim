@@ -1,3 +1,5 @@
+local detect = require("pear.providers.detect")
+
 local M = {
   name = "codex",
   label = "OpenAI Codex CLI (ChatGPT Plus/Pro)",
@@ -11,12 +13,8 @@ local DEFAULT_EFFORTS = {
 }
 
 local function read_codex_config()
-  local path = vim.fn.expand("~/.codex/config.toml")
-  if vim.fn.filereadable(path) ~= 1 then
-    return nil, nil
-  end
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if not ok or not lines then
+  local lines = detect.read_lines_cached("~/.codex/config.toml")
+  if not lines then
     return nil, nil
   end
   local model, effort = nil, nil
@@ -38,24 +36,30 @@ local function read_codex_config()
 end
 
 local function read_models_cache()
-  local path = vim.fn.expand("~/.codex/models_cache.json")
-  if vim.fn.filereadable(path) ~= 1 then
-    return nil
-  end
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if not ok or not lines then
-    return nil
-  end
-  local dok, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
-  if dok and type(decoded) == "table" and type(decoded.models) == "table" then
+  local decoded = detect.read_json_cached("~/.codex/models_cache.json")
+  if decoded and type(decoded.models) == "table" then
     return decoded.models
   end
   return nil
 end
 
+local function bin(cfg)
+  return detect.find_bin((cfg and cfg.cmd) or "codex")
+end
+
 function M.is_available(cfg)
-  local cmd = (cfg and cfg.cmd) or "codex"
-  return vim.fn.executable(cmd) == 1
+  return bin(cfg) ~= nil
+end
+
+function M.status(cfg)
+  local path = bin(cfg)
+  local auth = detect.check_auth_files({ "~/.codex/auth.json", "~/.codex/config.toml" })
+  return {
+    available = path ~= nil,
+    path = path,
+    configured = auth,
+    note = auth and "configured" or "run `codex` to sign in",
+  }
 end
 
 function M.default_model()
@@ -127,7 +131,7 @@ function M.list_models(cfg, on_done)
 end
 
 function M.complete(prompt_text, cfg, on_done)
-  local cmd = (cfg and cfg.cmd) or "codex"
+  local cmd = bin(cfg) or ((cfg and cfg.cmd) or "codex")
   local args = {
     cmd,
     "exec",

@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>pear.nvim — Floating Chat UI Concepts (moonfly)</title>
+  <style>
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+
+      /* Page chrome */
+      --page-bg: #050506;
+      --page-card: #0c0c0e;
+      --page-line: #1f1f24;
+      --page-fg: #e6e6e8;
+      --page-muted: #7e828c;
+
+      /* Authentic moonfly palette */
+      --bg: #080808;
+      --bg-dim: #101010;
+      --bg-elev: #141414;
+      --bg-line: #1c1c1c;
+      --border: #2e2e2e;
+      --border-hi: #444444;
+      --fg: #bdbdbd;
+      --fg-bright: #eeeeee;
+      --muted: #6c6c6c;
+      --subtle: #4e4e4e;
+      --blue: #80a0ff;
+      --sky: #74b2ff;
+      --cyan: #79dac8;
+      --green: #8cc85f;
+      --lime: #a3e635;
+      --yellow: #e3c78a;
+      --orange: #de935f;
+      --red: #ff5454;
+      --purple: #cf87e8;
+      --diff-add-bg: rgba(140, 200, 95, 0.12);
+      --diff-del-bg: rgba(255, 84, 84, 0.13);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--page-bg);
+      color: var(--page-fg);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      padding: 36px 28px 80px;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 28px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--page-line);
+    }
+
+    header h1 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    header p {
+      color: var(--page-muted);
+      font-size: 13.5px;
+      margin-top: 4px;
+      max-width: 620px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 6px;
+      background: var(--page-card);
+      border: 1px solid var(--page-line);
+      padding: 4px;
+      border-radius: 9px;
+    }
+
+    .controls button {
+      background: transparent;
+      color: var(--page-muted);
+      border: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+
+    .controls button:hover { color: var(--page-fg); }
+    .controls button.active {
+      background: #1c1d22;
+      color: var(--fg-bright);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 34px;
+    }
+
+    .concept {
+      background: var(--page-card);
+      border: 1px solid var(--page-line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .concept-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--page-line);
+    }
+
+    .concept-head h2 {
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tag {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid #2b2d36;
+      color: #9ba0ad;
+      letter-spacing: 0.01em;
+    }
+
+    .tag.rec {
+      border-color: rgba(140, 200, 95, 0.4);
+      color: var(--green);
+      background: rgba(140, 200, 95, 0.08);
+    }
+
+    .concept-meta {
+      font-size: 12.5px;
+      color: var(--page-muted);
+    }
+
+    .notes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      padding: 12px 20px;
+      border-top: 1px solid var(--page-line);
+      font-size: 12.5px;
+      color: var(--page-muted);
+    }
+
+    .notes strong { color: #d0d3dc; font-weight: 500; }
+
+    /* Simulated Neovim viewport */
+    .nvim-stage {
+      position: relative;
+      background: var(--bg);
+      font-family: var(--font-mono);
+      font-size: 12.2px;
+      line-height: 1.55;
+      padding: 26px 24px;
+      min-height: 390px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .bg-code {
+      position: absolute;
+      inset: 0;
+      padding: 14px 18px;
+      color: #2c2c2c;
+      white-space: pre;
+      user-select: none;
+      pointer-events: none;
+      overflow: hidden;
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .bg-code .kw { color: #363646; }
+    .bg-code .fn { color: #2f3b52; }
+    .bg-code .str { color: #343d2c; }
+    .bg-code .cm { color: #242424; }
+    .bg-code .ln { color: #202020; display: inline-block; width: 32px; }
+
+    /* Floating window primitives */
+    .float-shell {
+      position: relative;
+      z-index: 2;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+      display: flex;
+      flex-direction: column;
+      color: var(--fg);
+    }
+
+    .float-title {
+      position: absolute;
+      top: -10px;
+      left: 14px;
+      background: var(--bg);
+      padding: 0 7px;
+      font-size: 11.5px;
+      color: var(--fg-bright);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+
+    .float-title.right {
+      left: auto;
+      right: 14px;
+      color: var(--muted);
+    }
+
+    .float-footer {
+      position: absolute;
+      bottom: -10px;
+      right: 14px;
+      background: var(--bg);
+      padding: 0 7px;
+      font-size: 11px;
+      color: var(--subtle);
+      display: flex;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    .float-footer.left {
+      right: auto;
+      left: 14px;
+    }
+
+    .float-footer .k { color: #7a7a7a; }
+    .m-dim { color: var(--muted); }
+    .m-sub { color: var(--subtle); }
+    .m-blue { color: var(--blue); }
+    .m-green { color: var(--green); }
+    .m-cyan { color: var(--cyan); }
+    .m-yellow { color: var(--yellow); }
+    .m-red { color: var(--red); }
+    .m-purple { color: var(--purple); }
+    .m-bright { color: var(--fg-bright); }
+
+    .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .dot.busy {
+      background: var(--yellow);
+      animation: pulse 1.1s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .cursor {
+      display: inline-block;
+      width: 7px;
+      height: 14px;
+      background: var(--fg-bright);
+      vertical-align: -2px;
+      margin-left: 2px;
+      opacity: 0.85;
+    }
+
+    /* Message styling */
+    .msg {
+      padding-left: 12px;
+      border-left: 2px solid var(--border);
+      margin-bottom: 14px;
+    }
+
+    .msg.user { border-left-color: var(--blue); }
+    .msg.pear { border-left-color: var(--green); }
+
+    .msg-role {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .msg-body { color: var(--fg); white-space: pre-wrap; }
+    .msg-body code {
+      color: var(--cyan);
+      background: #141414;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 11.6px;
+    }
+
+    .diff-box {
+      margin-top: 8px;
+      border-radius: 5px;
+      overflow: hidden;
+      background: #0b0b0b;
+      border: 1px solid #1e1e1e;
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+
+    .diff-hdr {
+      padding: 2px 10px;
+      color: var(--muted);
+      background: #111111;
+      border-bottom: 1px solid #1e1e1e;
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+    }
+
+    .d-line { padding: 0 10px; white-space: pre; }
+    .d-ctx { color: #666; }
+    .d-del { background: var(--diff-del-bg); color: #e89898; }
+    .d-add { background: var(--diff-add-bg); color: #b9e098; }
+    .d-ln { color: #4f4f4f; display: inline-block; width: 28px; }
+    .d-add .d-sign { color: var(--green); }
+    .d-del .d-sign { color: var(--red); }
+
+    .prompt-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 0 0 8px 8px;
+    }
+
+    .prompt-row.top {
+      border-top: none;
+      border-bottom: 1px solid var(--border);
+      border-radius: 8px 8px 0 0;
+    }
+
+    .prompt-glyph {
+      color: var(--blue);
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .prompt-text {
+      flex: 1;
+      color: var(--fg-bright);
+    }
+
+    .prompt-placeholder { color: #4a4a4a; }
+
+    .pill {
+      font-size: 10.8px;
+      color: var(--muted);
+      background: #121212;
+      border: 1px solid #242424;
+      padding: 1px 7px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    .pill.accent {
+      color: var(--blue);
+      border-color: rgba(128, 160, 255, 0.25);
+      background: rgba(128, 160, 255, 0.06);
+    }
+
+    .pill.ok {
+      color: var(--green);
+      border-color: rgba(140, 200, 95, 0.28);
+      background: rgba(140, 200, 95, 0.07);
+    }
+
+    .empty-state {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+      color: var(--muted);
+      padding: 14px 4px;
+    }
+
+    .empty-state .lead { color: #9a9a9a; font-size: 12.5px; }
+    .empty-state .hints { font-size: 11.4px; color: #525252; }
+    .empty-state .hints span { color: #7e7e7e; }
+
+    /* Concept-specific widths */
+    .w-a { width: min(82%, 760px); }
+    .w-b { width: min(92%, 940px); }
+    .w-c { width: min(74%, 640px); }
+    .w-d { width: min(90%, 900px); }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      min-height: 270px;
+    }
+
+    .pane-chat {
+      padding: 16px 18px 10px;
+      min-height: 240px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .pane-chat.top-align { justify-content: flex-start; }
+
+    .pane-prev {
+      border-left: 1px solid var(--border);
+      padding: 14px 12px;
+      font-size: 11.4px;
+      line-height: 1.5;
+      color: #888;
+      overflow: hidden;
+      position: relative;
+      background: #0a0a0a;
+    }
+
+    .pane-prev-label {
+      font-size: 10.8px;
+      color: #555;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .ctx-line { white-space: pre; }
+    .ctx-line.cur { background: #141414; color: var(--fg); }
+    .ctx-ln { color: #3d3d3d; display: inline-block; width: 28px; }
+    .ctx-err { color: var(--red); }
+
+    /* State visibility */
+    .state-block { display: none; }
+    body[data-state="empty"] .state-empty { display: block; }
+    body[data-state="chat"] .state-chat { display: block; }
+    body[data-state="stream"] .state-stream { display: block; }
+    body[data-state="empty"] .state-empty-flex { display: flex; }
+    body[data-state="chat"] .state-chat-flex { display: flex; }
+    body[data-state="stream"] .state-stream-flex { display: flex; }
+    .state-empty-flex, .state-chat-flex, .state-stream-flex { display: none; }
+
+    @media (max-width: 780px) {
+      .split { grid-template-columns: 1fr; }
+      .pane-prev { display: none; }
+    }
+  </style>
+</head>
+<body data-state="chat">
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>🍐 pear.nvim — Cleaner Chat UI Concepts</h1>
+        <p>Rendered in your actual <strong>moonfly</strong> palette (<code>#080808</code> bg, <code>#2e2e2e</code> borders). Switch states to see empty, active patch, and streaming views.</p>
+      </div>
+      <div class="controls" role="tablist" aria-label="Chat state">
+        <button data-set-state="empty">Empty</button>
+        <button data-set-state="chat" class="active">Chat + Patch</button>
+        <button data-set-state="stream">Streaming</button>
+      </div>
+    </header>
+
+    <div class="grid">
+
+      <!-- CONCEPT A -->
+      <section class="concept">
+        <div class="concept-head">
+          <h2>A. Quiet Single-Pane <span class="tag rec">Recommended</span></h2>
+          <span class="concept-meta">Cleanest · preview opens only on &lt;C-o&gt; or when you want a diff</span>
+        </div>
+        <div class="nvim-stage">
+          <div class="bg-code"><span class="ln">10</span><span class="kw">const</span> std = @import(<span class="str">"std"</span>);
+<span class="ln">11</span>
+<span class="ln">12</span><span class="kw">pub fn</span> <span class="fn">parseHeader</span>(buf: []<span class="kw">const</span> u8) !Header {
+<span class="ln">13</span>  <span class="kw">const</span> idx = std.mem.indexOfScalar(u8, buf, <span class="str">':'</span>) <span class="kw">orelse return</span> error.Invalid;
+<span class="ln">14</span>  <span class="kw">const</span> key = buf[0..idx];
+<span class="ln">15</span>  <span class="kw">const</span> val = buf[idx + 1 ..]; <span class="cm">// may have leading whitespace</span>
+<span class="ln">16</span>  <span class="kw">return</span> .{ .key = key, .value = val };
+<span class="ln">17</span>}
+<span class="ln">18</span>
+<span class="ln">19</span><span class="kw">pub fn</span> <span class="fn">main</span>() !void {
+<span class="ln">20</span>  <span class="kw">var</span> gpa = std.heap.GeneralPurposeAllocator(.{}){};
+<span class="ln">21</span>  <span class="kw">defer</span> _ = gpa.deinit();</div>
+
+          <div class="float-shell w-a">
+            <div class="float-title"><span class="dot"></span> pear <span class="m-sub">·</span> <span class="m-dim">src/http.zig:12–17</span></div>
+            <div class="float-title right">sonnet <span class="m-sub">low</span></div>
+
+            <div class="pane-chat">
+              <div class="state-empty-flex empty-state">
+                <div class="lead">Ask about <span class="m-bright">src/http.zig</span> (L12–L17)</div>
+                <div class="hints"><span>&lt;C-r&gt;</span> review · <span>&lt;C-o&gt;</span> context · <span>&lt;C-m&gt;</span> model · <span>&lt;C-p&gt;</span> agent</div>
+              </div>
+
+              <div class="state-chat">
+                <div class="msg user">
+                  <div class="msg-body">any edge case in parseHeader?</div>
+                </div>
+                <div class="msg pear">
+                  <div class="msg-body">Two small things: <code>val</code> keeps leading whitespace, and an empty <code>key</code> (input <code>":foo"</code>) passes. Trimming spaces and rejecting <code>idx == 0</code> handles both.</div>
+                  <div class="diff-box">
+                    <div class="diff-hdr"><span>src/http.zig · L13–15</span><span class="m-green">&lt;C-a&gt; apply</span></div>
+                    <div class="d-line d-del"><span class="d-ln">13</span><span class="d-sign">-</span>   const idx = std.mem.indexOfScalar(u8, buf, ':') orelse return error.Invalid;</div>
+                    <div class="d-line d-add"><span class="d-ln">13</span><span class="d-sign">+</span>   const idx = std.mem.indexOfScalar(u8, buf, ':') orelse return error.Invalid;</div>
+                    <div class="d-line d-add"><span class="d-ln">14</span><span class="d-sign">+</span>   if (idx == 0) return error.Invalid;</div>
+                    <div class="d-line d-del"><span class="d-ln">15</span><span class="d-sign">-</span>   const val = buf[idx + 1 ..];</div>
+                    <div class="d-line d-add"><span class="d-ln">16</span><span class="d-sign">+</span>   const val = std.mem.trimLeft(u8, buf[idx + 1 ..], " \t");</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="state-stream">
+                <div class="msg user">
+                  <div class="msg-body">any edge case in parseHeader?</div>
+                </div>
+                <div class="msg pear">
+                  <div class="msg-role"><span class="dot busy"></span> claude</div>
+                  <div class="msg-body">Two small things: <code>val</code> keeps leading whitespace, and an empty <code>key</code><span class="cursor"></span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="prompt-row">
+              <span class="prompt-glyph">›</span>
+              <span class="prompt-text prompt-placeholder state-empty">Ask anything…</span>
+              <span class="prompt-text prompt-placeholder state-chat">Follow up…</span>
+              <span class="prompt-text prompt-placeholder state-stream">Stop with &lt;C-c&gt;…</span>
+              <span class="pill">↵ send</span>
+            </div>
+
+            <div class="float-footer">
+              <span><span class="k">^j</span> newline</span>
+              <span><span class="k">^o</span> preview</span>
+              <span><span class="k">^m</span> model</span>
+              <span><span class="k">^c</span> close</span>
+            </div>
+          </div>
+        </div>
+        <div class="notes">
+          <span><strong>Removed:</strong> redundant meta line, heavy <code>───</code> bars, <code>### You</code> headers, crowded footer</span>
+          <span><strong>Added:</strong> colored <code>▎</code> message gutters, inline compact diff card, context right in the title</span>
+        </div>
+      </section>
+
+      <!-- CONCEPT B -->
+      <section class="concept">
+        <div class="concept-head">
+          <h2>B. Quiet Two-Pane (Refined <code>fff</code> Split) <span class="tag">Closest to current</span></h2>
+          <span class="concept-meta">Always shows live file context or diff on the right, much calmer chrome</span>
+        </div>
+        <div class="nvim-stage">
+          <div class="bg-code"><span class="ln">10</span><span class="kw">const</span> std = @import(<span class="str">"std"</span>);
+<span class="ln">11</span>
+<span class="ln">12</span><span class="kw">pub fn</span> <span class="fn">parseHeader</span>(buf: []<span class="kw">const</span> u8) !Header {
+<span class="ln">13</span>  <span class="kw">const</span> idx = std.mem.indexOfScalar(u8, buf, <span class="str">':'</span>) <span class="kw">orelse return</span> error.Invalid;
+<span class="ln">14</span>  <span class="kw">const</span> key = buf[0..idx];
+<span class="ln">15</span>  <span class="kw">const</span> val = buf[idx + 1 ..];</div>
+
+          <div class="float-shell w-b">
+            <div class="float-title"><span class="dot"></span> pear <span class="m-sub">·</span> <span class="m-dim">sonnet low</span> <span class="m-sub">(claude)</span></div>
+
+            <div class="split">
+              <div class="pane-chat">
+                <div class="state-empty-flex empty-state">
+                  <div class="lead">Attached <span class="m-bright">src/http.zig</span></div>
+                  <div class="hints"><span>&lt;C-r&gt;</span> review · <span>&lt;C-m&gt;</span> model · <span>&lt;C-p&gt;</span> agent</div>
+                </div>
+                <div class="state-chat">
+                  <div class="msg user">
+                    <div class="msg-body">any edge case in parseHeader?</div>
+                  </div>
+                  <div class="msg pear">
+                    <div class="msg-body"><code>val</code> keeps leading whitespace, and <code>":foo"</code> produces an empty key. Check <code>idx == 0</code> and trim left with <code>std.mem.trimLeft</code>.</div>
+                    <div class="msg-role" style="margin-top:6px"><span class="pill ok">patch #1 → preview</span></div>
+                  </div>
+                </div>
+                <div class="state-stream">
+                  <div class="msg user">
+                    <div class="msg-body">any edge case in parseHeader?</div>
+                  </div>
+                  <div class="msg pear">
+                    <div class="msg-role"><span class="dot busy"></span> claude</div>
+                    <div class="msg-body">Checking <code>parseHeader</code> for edge cases<span class="cursor"></span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pane-prev">
+                <div class="state-empty">
+                  <div class="pane-prev-label"><span>src/http.zig</span><span>zig</span></div>
+                  <div class="ctx-line"><span class="ctx-ln">12</span>pub fn parseHeader(buf: []const u8) !Header {</div>
+                  <div class="ctx-line cur"><span class="ctx-ln">13</span>  const idx = std.mem.indexOfScalar(u8, buf, ':')</div>
+                  <div class="ctx-line"><span class="ctx-ln">14</span>  const key = buf[0..idx];</div>
+                  <div class="ctx-line"><span class="ctx-ln">15</span>  const val = buf[idx + 1 ..];</div>
+                  <div class="ctx-line"><span class="ctx-ln">16</span>  return .{ .key = key, .value = val };</div>
+                  <div class="ctx-line"><span class="ctx-ln">17</span>}</div>
+                </div>
+                <div class="state-chat">
+                  <div class="pane-prev-label"><span class="m-bright">Patch #1 · L13–15</span><span class="m-green">^a apply</span></div>
+                  <div class="d-line d-ctx"><span class="d-ln">12</span>  pub fn parseHeader(buf: []const u8) {</div>
+                  <div class="d-line d-add"><span class="d-ln">14</span><span class="d-sign">+</span> if (idx == 0) return error.Invalid;</div>
+                  <div class="d-line d-del"><span class="d-ln">15</span><span class="d-sign">-</span> const val = buf[idx + 1 ..];</div>
+                  <div class="d-line d-add"><span class="d-ln">16</span><span class="d-sign">+</span> const val = std.mem.trimLeft(...);</div>
+                  <div class="d-line d-ctx"><span class="d-ln">17</span>  return .{ .key = key, .value = val };</div>
+                </div>
+                <div class="state-stream">
+                  <div class="pane-prev-label"><span>src/http.zig</span><span>zig</span></div>
+                  <div class="ctx-line"><span class="ctx-ln">12</span>pub fn parseHeader(buf: []const u8) !Header {</div>
+                  <div class="ctx-line cur"><span class="ctx-ln">13</span>  const idx = std.mem.indexOfScalar(u8, buf, ':')</div>
+                  <div class="ctx-line"><span class="ctx-ln">14</span>  const key = buf[0..idx];</div>
+                  <div class="ctx-line"><span class="ctx-ln">15</span>  const val = buf[idx + 1 ..];</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="prompt-row">
+              <span class="prompt-glyph">›</span>
+              <span class="prompt-text prompt-placeholder">Ask about src/http.zig…</span>
+              <span class="pill accent">sonnet</span>
+            </div>
+
+            <div class="float-footer">
+              <span><span class="k">^a</span> apply</span>
+              <span><span class="k">^o</span> preview</span>
+              <span><span class="k">^m</span> model</span>
+              <span><span class="k">^p</span> agent</span>
+              <span><span class="k">^c</span> close</span>
+            </div>
+          </div>
+        </div>
+        <div class="notes">
+          <span><strong>Kept:</strong> the exact <code>fff</code> split layout you already have</span>
+          <span><strong>Cleaned up:</strong> deduplicates diff out of left pane when shown on right, removes meta row + noisy headers</span>
+        </div>
+      </section>
+
+      <!-- CONCEPT C -->
+      <section class="concept">
+        <div class="concept-head">
+          <h2>C. Compact Command Palette (Spotlight Style)</h2>
+          <span class="concept-meta">Smallest footprint · keeps most of your editor visible behind it</span>
+        </div>
+        <div class="nvim-stage">
+          <div class="bg-code"><span class="ln">10</span><span class="kw">const</span> std = @import(<span class="str">"std"</span>);
+<span class="ln">11</span>
+<span class="ln">12</span><span class="kw">pub fn</span> <span class="fn">parseHeader</span>(buf: []<span class="kw">const</span> u8) !Header {
+<span class="ln">13</span>  <span class="kw">const</span> idx = std.mem.indexOfScalar(u8, buf, <span class="str">':'</span>) <span class="kw">orelse return</span> error.Invalid;
+<span class="ln">14</span>  <span class="kw">const</span> key = buf[0..idx];
+<span class="ln">15</span>  <span class="kw">const</span> val = buf[idx + 1 ..];
+<span class="ln">16</span>  <span class="kw">return</span> .{ .key = key, .value = val };
+<span class="ln">17</span>}</div>
+
+          <div class="float-shell w-c">
+            <div class="pane-chat" style="min-height: 150px; padding-top: 14px;">
+              <div class="state-empty-flex empty-state" style="padding: 6px 0;">
+                <div class="hints" style="color:#666">pear · <span class="m-dim">claude / sonnet</span> · attached <span class="m-dim">http.zig:12–17</span></div>
+              </div>
+              <div class="state-chat">
+                <div class="msg user" style="margin-bottom:10px">
+                  <div class="msg-body">any edge case in parseHeader?</div>
+                </div>
+                <div class="msg pear" style="margin-bottom:2px">
+                  <div class="msg-body">Trim leading spaces on <code>val</code> and reject <code>idx == 0</code>.</div>
+                  <div class="diff-box">
+                    <div class="d-line d-add"><span class="d-ln">14</span><span class="d-sign">+</span> if (idx == 0) return error.Invalid;</div>
+                    <div class="d-line d-del"><span class="d-ln">15</span><span class="d-sign">-</span> const val = buf[idx + 1 ..];</div>
+                    <div class="d-line d-add"><span class="d-ln">16</span><span class="d-sign">+</span> const val = std.mem.trimLeft(u8, buf[idx + 1 ..], " \t");</div>
+                  </div>
+                </div>
+              </div>
+              <div class="state-stream">
+                <div class="msg user" style="margin-bottom:10px">
+                  <div class="msg-body">any edge case in parseHeader?</div>
+                </div>
+                <div class="msg pear" style="margin-bottom:2px">
+                  <div class="msg-body">Trim leading spaces on <code>val</code><span class="cursor"></span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="prompt-row">
+              <span class="prompt-glyph">🍐</span>
+              <span class="prompt-text prompt-placeholder">Ask pear…</span>
+              <span class="pill">http.zig:12</span>
+              <span class="pill accent">sonnet</span>
+            </div>
+          </div>
+        </div>
+        <div class="notes">
+          <span><strong>Best for:</strong> quick surgical questions + fast edits without covering the screen</span>
+          <span><strong>Tradeoff:</strong> tight for long multi-turn conversations</span>
+        </div>
+      </section>
+
+      <!-- CONCEPT D -->
+      <section class="concept">
+        <div class="concept-head">
+          <h2>D. Prompt-Top Classic (<code>fff</code> <code>prompt_position = "top"</code>)</h2>
+          <span class="concept-meta">Eyes stay at the top · input bar right above the answer + diff</span>
+        </div>
+        <div class="nvim-stage">
+          <div class="bg-code"><span class="ln">10</span><span class="kw">const</span> std = @import(<span class="str">"std"</span>);
+<span class="ln">11</span>
+<span class="ln">12</span><span class="kw">pub fn</span> <span class="fn">parseHeader</span>(buf: []<span class="kw">const</span> u8) !Header {
+<span class="ln">13</span>  <span class="kw">const</span> idx = std.mem.indexOfScalar(u8, buf, <span class="str">':'</span>) <span class="kw">orelse return</span> error.Invalid;</div>
+
+          <div class="float-shell w-d">
+            <div class="float-title"><span class="dot"></span> pear <span class="m-sub">·</span> <span class="m-dim">src/http.zig</span></div>
+            <div class="float-title right">sonnet <span class="m-sub">low</span></div>
+
+            <div class="prompt-row top">
+              <span class="prompt-glyph">›</span>
+              <span class="prompt-text state-empty prompt-placeholder">Ask pear anything…</span>
+              <span class="prompt-text state-chat">any edge case in parseHeader?</span>
+              <span class="prompt-text state-stream">any edge case in parseHeader?</span>
+              <span class="pill ok state-chat">^a apply patch</span>
+              <span class="pill state-empty">^r review</span>
+              <span class="pill state-stream"><span class="dot busy"></span> streaming</span>
+            </div>
+
+            <div class="split">
+              <div class="pane-chat top-align">
+                <div class="state-empty-flex empty-state" style="justify-content:flex-start">
+                  <div class="hints"><span>^r</span> review file · <span>^m</span> model · <span>^e</span> effort · <span>^p</span> agent</div>
+                </div>
+                <div class="state-chat">
+                  <div class="msg pear">
+                    <div class="msg-body">Two edge cases in <code>parseHeader</code>:
+
+1. <code>val</code> keeps leading whitespace after <code>:</code>.
+2. Input like <code>":foo"</code> yields an empty header name.
+
+Guard <code>idx == 0</code> and trim left with <code>std.mem.trimLeft</code>.</div>
+                  </div>
+                </div>
+                <div class="state-stream">
+                  <div class="msg pear">
+                    <div class="msg-body">Two edge cases in <code>parseHeader</code>:
+
+1. <code>val</code> keeps leading whitespace<span class="cursor"></span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pane-prev">
+                <div class="state-empty">
+                  <div class="pane-prev-label"><span>src/http.zig</span><span>L12–17</span></div>
+                  <div class="ctx-line"><span class="ctx-ln">12</span>pub fn parseHeader(buf: []const u8) !Header {</div>
+                  <div class="ctx-line cur"><span class="ctx-ln">13</span>  const idx = std.mem.indexOfScalar(u8, buf, ':')</div>
+                  <div class="ctx-line"><span class="ctx-ln">14</span>  const key = buf[0..idx];</div>
+                  <div class="ctx-line"><span class="ctx-ln">15</span>  const val = buf[idx + 1 ..];</div>
+                </div>
+                <div class="state-chat">
+                  <div class="pane-prev-label"><span class="m-bright">Patch #1</span><span>L13–15</span></div>
+                  <div class="d-line d-add"><span class="d-ln">14</span><span class="d-sign">+</span> if (idx == 0) return error.Invalid;</div>
+                  <div class="d-line d-del"><span class="d-ln">15</span><span class="d-sign">-</span> const val = buf[idx + 1 ..];</div>
+                  <div class="d-line d-add"><span class="d-ln">16</span><span class="d-sign">+</span> const val = std.mem.trimLeft(...);</div>
+                </div>
+                <div class="state-stream">
+                  <div class="pane-prev-label"><span>src/http.zig</span><span>L12–17</span></div>
+                  <div class="ctx-line"><span class="ctx-ln">12</span>pub fn parseHeader(buf: []const u8) !Header {</div>
+                  <div class="ctx-line cur"><span class="ctx-ln">13</span>  const idx = std.mem.indexOfScalar(u8, buf, ':')</div>
+                  <div class="ctx-line"><span class="ctx-ln">14</span>  const key = buf[0..idx];</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="float-footer">
+              <span><span class="k">^j</span> newline</span>
+              <span><span class="k">^l</span> clear</span>
+              <span><span class="k">^c</span> close</span>
+            </div>
+          </div>
+        </div>
+        <div class="notes">
+          <span><strong>Best for:</strong> fast one-shot Q&amp;A where the prompt bar acts like a search bar</span>
+          <span><strong>Tradeoff:</strong> slightly weirder for long back-and-forth threads</span>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    document.querySelectorAll('[data-set-state]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const state = btn.getAttribute('data-set-state');
+        document.body.setAttribute('data-state', state);
+        document.querySelectorAll('[data-set-state]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,20 +1,50 @@
+local detect = require("pear.providers.detect")
+
 local M = {
   name = "ollama",
   label = "Ollama / Local OpenAI-compatible Endpoint",
 }
 
+local function tags_url(cfg)
+  local endpoint = (cfg and cfg.endpoint) or "http://127.0.0.1:11434/v1/chat/completions"
+  local base = endpoint:match("^(https?://[^/]+)")
+  return base and (base .. "/api/tags") or endpoint
+end
+
+function M.refresh(cfg)
+  detect.probe_endpoint(tags_url(cfg))
+end
+
 function M.is_available(cfg)
-  if vim.fn.executable("curl") ~= 1 then
+  if not detect.find_bin("curl") then
     return false
   end
-  -- Consider available if ollama CLI exists or custom endpoint/api_key is configured
-  if vim.fn.executable("ollama") == 1 then
-    return true
+  local url = tags_url(cfg)
+  local reachable = detect.get_endpoint_status(url)
+  if reachable == nil then
+    -- Kick off a non-blocking reachability probe for next check
+    detect.probe_endpoint(url)
+    return false
   end
-  if cfg and cfg.endpoint and not cfg.endpoint:match("127%.0%.0%.1:11434") then
-    return true
+  return reachable == true
+end
+
+function M.status(cfg)
+  local has_curl = detect.find_bin("curl") ~= nil
+  local has_cli = detect.find_bin("ollama") ~= nil
+  local reachable = detect.get_endpoint_status(tags_url(cfg))
+  if not has_curl then
+    return { available = false, path = nil, configured = false, note = "curl not found" }
   end
-  return false
+  if reachable == nil then
+    detect.probe_endpoint(tags_url(cfg))
+  end
+  return {
+    available = reachable == true,
+    path = has_cli and detect.find_bin("ollama") or (cfg and cfg.endpoint),
+    configured = reachable == true,
+    note = reachable == true and "server reachable" or (has_cli and "daemon not running" or "not reachable"),
+  }
 end
 
 function M.default_model(cfg)

@@ -1,110 +1,66 @@
-# 🍐 pear.nvim
+# pear.nvim
 
-An ambient AI pair programmer for Neovim (>= 0.10) powered by the AI subscription CLIs already logged in on your machine — **zero extra API keys**.
+Minimal, on-demand AI pair programmer for Neovim (**0.10+**) powered by the local
+AI CLIs you already have installed — zero API keys, zero background usage burn.
 
-## How It Works
+## Highlights
 
-`pear.nvim` combines two low-friction TUIs:
+- **Quiet single-pane floating chat** (Concept A): centered rounded overlay blended
+  with your editor background, colored `▎` gutters (blue = you, green = pear),
+  split top border (`● pear · file:line` / `model effort`), inline diff cards,
+  auto-growing multi-line prompt bar, and `<Up>`/`<Down>` prompt history.
+- **Toggleable preview pane (`<C-o>`)**: live syntax-highlighted attached code
+  or unified diff preview.
+- **Safe patching**: snapshots original lines, fuzzy re-anchors shifted hunks
+  (±25 lines), and refuses to overwrite modified lines.
+- **Cached, path-aware agent detection**: checks `PATH` plus common user bin dirs
+  (`~/.local/bin`, `~/.opencode/bin`, `~/.grok/bin`, `/opt/homebrew/bin`, …),
+  caches binaries & config metadata by mtime, and probes Ollama asynchronously.
+- **Live streaming** for `claude` (`stream-json` partial chunks), throttled for
+  smooth redraws. First `<C-c>` cancels an in-flight reply; second closes.
 
-1. **Ambient Whisper (default)** — Silently watches your buffer on `InsertLeave`, `CursorHold`, and `BufWritePost` (debounced). When it spots a genuine bug, edge case, or security issue, it drops a subtle sign-column glyph (`🍐`) and end-of-line virtual text. Press `<leader>pp` to peek a floating card with a real unified diff (`DiffAdd`/`DiffDelete`), `a` to apply, or `s` to escalate into the Sidecar.
-2. **Sidecar Split (on-demand)** — Press `<leader>pt` to dock a live pair-programming split on the right (`35%` width) with multi-turn discussion, real unified diffs, one-keystroke apply (`a`), and interactive pickers for model (`m`), effort (`e`), and agent (`p`).
+## Supported agents
 
-## Supported Local Providers
+Auto-detected in order: `claude`, `codex`, `agy`, `opencode`, `grok`, `copilot`,
+`gemini`, `ollama`.
 
-Auto-detected in order (`provider = "auto"`), with dynamic model & effort discovery from your local CLI configs/caches:
+Run `:checkhealth pear` to inspect detected binaries and auth status, or
+`:PearRefresh` to re-scan.
 
-- **`claude`** — Claude Code CLI (Claude Pro / Max)
-- **`codex`** — OpenAI Codex CLI (ChatGPT Plus / Pro; reads `~/.codex/models_cache.json` & `config.toml`)
-- **`agy`** — Antigravity CLI (Gemini; reads `agy models` & settings)
-- **`gemini`** — Gemini CLI
-- **`ollama`** — Local Ollama (`ollama list`) or any OpenAI-compatible `/v1/chat/completions` endpoint
-
-Run `:checkhealth pear` to verify which local providers are detected.
-
-## Installation
-
-### `vim.pack` (Neovim 0.12+)
+## Setup
 
 ```lua
-vim.pack.add({
-  { src = "https://github.com/danecwalker/pear.nvim" },
-})
-
 require("pear").setup({
-  provider = "auto", -- "auto" | "claude" | "codex" | "agy" | "gemini" | "ollama"
-  mode = "watching", -- "watching" | "quiet"
+  provider = "auto",
+  keymaps = {
+    enabled = true,
+    sidecar = "<leader>pt",
+    ask = "<leader>pk",
+    review = "<leader>pr",
+    apply = "<leader>pa",
+  },
 })
 ```
 
-### `lazy.nvim`
+### Inside the floating chat
 
-```lua
-{
-  "danecwalker/pear.nvim",
-  event = "VeryLazy",
-  opts = {
-    provider = "auto",
-    mode = "watching",
-    providers = {
-      claude = { model = nil, effort = "low" },
-      codex = { model = nil, effort = "low" },
-      agy = { model = nil, effort = "low" },
-    },
-    trigger = {
-      events = { "InsertLeave", "CursorHold", "BufWritePost" },
-      debounce_ms = 1200,
-    },
-    ui = {
-      whisper = { sign = "🍐", border = "rounded" },
-      sidecar = { width = 0.35, position = "right" },
-    },
-  },
-}
-```
+| Key | Mode | Action |
+| --- | ---- | ------ |
+| `<CR>` | `i` / `n` (prompt) | Send message |
+| `<C-j>` | `i` (prompt) | Insert newline (prompt auto-grows up to 5 rows) |
+| `<Up>` / `<Down>` | `i` / `n` (prompt) | Cycle sent prompt history |
+| `<C-k>` | `i` / `n` (prompt) | Focus chat feed |
+| `i` / `<CR>` | `n` (chat) | Focus prompt bar |
+| `<C-o>` | `i` / `n` | Toggle context/diff preview pane |
+| `<C-a>` | `i` / `n` (`a` in chat) | Apply latest suggested patch |
+| `<C-r>` | `i` / `n` (`r` in chat) | Review attached code / selection |
+| `<C-g>` | `i` / `n` (`m` in chat) | Pick model (`<C-g>` avoids `<C-m>`/`<CR>` clash) |
+| `<C-e>` | `i` / `n` (`e` in chat) | Pick reasoning effort |
+| `<C-p>` | `i` / `n` (`p` in chat) | Pick agent |
+| `<C-l>` | `i` / `n` (`c` in chat) | Clear chat |
+| `<C-c>` | `i` / `n` (`q` / `<Esc>` in Normal) | Cancel streaming reply, or close |
 
-## Commands & Default Keymaps
+## Commands
 
-| Command | Default Key | Action |
-| :--- | :--- | :--- |
-| `:PearPeek` | `<leader>pp` | Peek Ambient Whisper floating card (`a` apply, `s` Sidecar, `x` dismiss) |
-| `:PearApply` | `<leader>pa` | Apply active suggestion patch directly |
-| `:PearDismiss` | `<leader>px` | Dismiss active whisper |
-| `:PearToggle` | `<leader>pt` | Toggle Sidecar split (`i` ask, `a` apply, `r` review, `m` model, `e` effort, `p` agent, `c` clear, `q` close) |
-| `:PearReview` | `<leader>pr` | Force review current buffer right now |
-| `:PearAsk [q]` | `<leader>pk` | Prompt and ask pear in Sidecar |
-| `:PearWatch` / `:PearQuiet` | `<leader>pm` | Toggle `watching` / `quiet` mode |
-| `:PearModel [id]` | — | Pick or set model for the active agent |
-| `:PearEffort [level]` | — | Pick or set reasoning effort for the active agent |
-| `:PearProvider [name]` | — | Pick or set active local AI agent |
-
-## Statusline (`lualine.nvim`)
-
-```lua
-local function subtle_fg()
-  local hl = vim.api.nvim_get_hl(0, { name = "Comment", link = false })
-  return hl and hl.fg and { fg = string.format("#%06x", hl.fg) } or nil
-end
-
-sections = {
-  lualine_x = {
-    {
-      function()
-        local p = require("pear").status_parts()
-        return "🍐 " .. p.model
-      end,
-      padding = { left = 1, right = 0 },
-    },
-    {
-      function()
-        local p = require("pear").status_parts()
-        local bits = {}
-        if p.effort then table.insert(bits, p.effort) end
-        if p.state then table.insert(bits, p.state) end
-        return table.concat(bits, " ")
-      end,
-      color = subtle_fg,
-      padding = { left = 1, right = 1 },
-    },
-  },
-}
-```
+`:PearToggle`, `:PearAsk`, `:PearReview`, `:PearApply`, `:PearProvider`,
+`:PearModel`, `:PearEffort`, `:PearRefresh`, `:checkhealth pear`.
